@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Clipper</title>
+<style>
+  :root { --bg:#0e0f13; --card:#171922; --line:#272a37; --text:#eceef4; --mute:#8d92a3; --accent:#ffd93b; --good:#4ade80; --bad:#f87171; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:16px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--text); }
+  main { max-width: 1100px; margin: 0 auto; padding: 24px 16px 80px; }
+  h1 { font-size: 28px; margin: 0 0 4px; }
+  .sub { color: var(--mute); margin: 0 0 24px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px; margin-bottom: 16px; }
+  form { display: flex; gap: 8px; flex-wrap: wrap; }
+  input[type=text], input[type=password] { flex: 1; min-width: 220px; padding: 12px; border-radius: 10px; border: 1px solid var(--line); background: #0b0c10; color: var(--text); font-size: 16px; }
+  button, .btn { padding: 12px 18px; border: 0; border-radius: 10px; background: var(--accent); color: #111; font-weight: 700; font-size: 15px; cursor: pointer; text-decoration: none; display: inline-block; }
+  button.ghost, .btn.ghost { background: transparent; color: var(--text); border: 1px solid var(--line); font-weight: 600; }
+  button:disabled { opacity: .5; cursor: default; }
+  .msg { margin-top: 10px; font-size: 14px; min-height: 20px; }
+  .ok { color: var(--good); } .err { color: var(--bad); }
+  details summary { cursor: pointer; color: var(--mute); font-size: 14px; }
+  details .row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+  details p { color: var(--mute); font-size: 13px; margin: 10px 0 0; }
+  h2 { font-size: 18px; margin: 28px 0 10px; }
+  .run { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); font-size: 14px; }
+  .run:first-child { border-top: 0; }
+  .run a { color: var(--text); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pill { font-size: 12px; font-weight: 700; padding: 2px 10px; border-radius: 99px; white-space: nowrap; align-self: center; }
+  .pill.running { background: #3a3210; color: var(--accent); }
+  .pill.success { background: #12301f; color: var(--good); }
+  .pill.failure { background: #3a1616; color: var(--bad); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 14px; }
+  .clip { background: #0b0c10; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; display: flex; flex-direction: column; }
+  .clip video { width: 100%; aspect-ratio: 9/16; background: #000; display: block; }
+  .clip .body { padding: 12px; display: flex; flex-direction: column; gap: 8px; flex: 1; }
+  .clip h3 { margin: 0; font-size: 16px; line-height: 1.3; }
+  .meta { font-size: 12px; color: var(--mute); display: flex; gap: 10px; align-items: center; }
+  .score { background: var(--accent); color: #111; font-weight: 800; border-radius: 6px; padding: 1px 7px; }
+  .why { font-size: 13px; color: var(--mute); margin: 0; }
+  .cap { font-size: 13px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 8px; white-space: pre-wrap; }
+  .actions { display: flex; gap: 8px; margin-top: auto; }
+  .actions > * { flex: 1; text-align: center; padding: 10px; font-size: 14px; }
+  .vhead { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; flex-wrap: wrap; margin: 28px 0 10px; }
+  .vhead h2 { margin: 0; } .vhead a { color: var(--mute); font-size: 13px; }
+  .empty { color: var(--mute); text-align: center; padding: 40px 0; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Clipper</h1>
+  <p class="sub">Paste a YouTube link. The AI finds the moments most likely to pop and cuts them into vertical clips with captions.</p>
+
+  <div class="card">
+    <form id="form">
+      <input type="text" id="url" placeholder="https://www.youtube.com/watch?v=..." inputmode="url" autocomplete="off" required>
+      <button id="go">Make clips</button>
+    </form>
+    <div class="msg" id="msg"></div>
+    <details id="settings" style="margin-top:12px">
+      <summary>Setup (one time)</summary>
+      <div class="row">
+        <input type="text" id="repo" placeholder="your-username/repo-name">
+        <input type="password" id="token" placeholder="GitHub token (only you have this)">
+        <button type="button" class="ghost" id="save">Save</button>
+      </div>
+      <p>The token is stored only in this browser. It's what proves it's you, so nobody else can start jobs or spend your AI credit. See the README for how to make it.</p>
+    </details>
+  </div>
+
+  <div class="card" id="runsCard" hidden>
+    <strong>Recent jobs</strong>
+    <div id="runs"></div>
+  </div>
+
+  <div id="videos"></div>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+// repo defaults: if hosted on GitHub Pages (user.github.io/repo) we can guess it
+function guessRepo() {
+  const h = location.hostname, p = location.pathname.split("/")[1];
+  return h.endsWith(".github.io") && p ? `${h.split(".")[0]}/${p}` : "";
+}
+let repo = localStorage.getItem("clipper.repo") || guessRepo();
+let token = localStorage.getItem("clipper.token") || "";
+$("repo").value = repo;
+$("token").value = token;
+if (!repo || !token) $("settings").open = true;
+
+$("save").onclick = () => {
+  repo = $("repo").value.trim(); token = $("token").value.trim();
+  localStorage.setItem("clipper.repo", repo); localStorage.setItem("clipper.token", token);
+  say("Saved.", "ok"); refresh();
+};
+
+function say(t, cls) { $("msg").textContent = t; $("msg").className = "msg " + (cls || ""); }
+function api(path, opts = {}) {
+  const headers = { Accept: "application/vnd.github+json", ...(token ? { Authorization: "Bearer " + token } : {}), ...opts.headers };
+  return fetch("https://api.github.com/repos/" + repo + path, { ...opts, headers });
+}
+
+$("form").onsubmit = async e => {
+  e.preventDefault();
+  if (!repo || !token) { $("settings").open = true; return say("Fill in the setup first.", "err"); }
+  const url = $("url").value.trim();
+  if (!/^https?:\/\/(www\.|m\.)?(youtube\.com|youtu\.be)\//.test(url)) return say("That doesn't look like a YouTube link.", "err");
+  $("go").disabled = true; say("Starting...");
+  try {
+    const r = await api("/actions/workflows/clip.yml/dispatches", {
+      method: "POST", body: JSON.stringify({ ref: "main", inputs: { url } })
+    });
+    if (r.status === 204) { say("Started! It usually takes 3-10 minutes. Clips will appear below on their own.", "ok"); $("url").value = ""; setTimeout(refresh, 4000); }
+    else say(r.status === 401 || r.status === 403 || r.status === 404
+      ? "GitHub rejected the token. Check the token's permissions and the repo name in Setup."
+      : "GitHub said " + r.status + ": " + (await r.text()), "err");
+  } catch (err) { say("Network error: " + err.message, "err"); }
+  $("go").disabled = false;
+};
+
+async function loadRuns() {
+  if (!repo) return false;
+  const r = await api("/actions/workflows/clip.yml/runs?per_page=5");
+  if (!r.ok) return false;
+  const runs = (await r.json()).workflow_runs || [];
+  $("runsCard").hidden = !runs.length;
+  $("runs").innerHTML = runs.map(w => {
+    const live = w.status !== "completed";
+    const cls = live ? "running" : (w.conclusion === "success" ? "success" : "failure");
+    const label = live ? "working..." : (w.conclusion === "success" ? "done" : "failed");
+    return `<div class="run"><a href="${esc(w.html_url)}" target="_blank" rel="noopener">${esc(w.display_title)}</a><span class="pill ${cls}">${label}</span></div>`;
+  }).join("");
+  return runs.some(w => w.status !== "completed");
+}
+
+async function loadVideos() {
+  let data;
+  try {
+    // contents API shows new clips instantly (the Pages copy can lag a minute)
+    const r = repo && await api("/contents/data/index.json", { headers: { Accept: "application/vnd.github.raw+json" } });
+    data = r && r.ok ? await r.json() : await (await fetch("data/index.json?t=" + Date.now())).json();
+  } catch { data = { videos: [] }; }
+  const vids = data.videos || [];
+  $("videos").innerHTML = vids.length ? vids.map(v => `
+    <div class="vhead"><h2>${esc(v.title)}</h2>${v.source ? `<a href="${esc(v.source)}" target="_blank" rel="noopener">source video</a>` : ""}</div>
+    <div class="grid">${v.clips.map(c => `
+      <div class="clip">
+        <video src="${esc(c.url)}" controls playsinline preload="metadata"></video>
+        <div class="body">
+          <h3>${esc(c.title)}</h3>
+          <div class="meta"><span class="score">${esc(c.score)}/10</span><span>${Math.round(c.duration)}s</span></div>
+          <p class="why">${esc(c.why)}</p>
+          <div class="cap">${esc(c.caption)}${c.hashtags?.length ? "\n\n" + esc(c.hashtags.map(h => h.startsWith("#") ? h : "#" + h).join(" ")) : ""}</div>
+          <div class="actions">
+            <a class="btn" href="${esc(c.url)}" download="${esc(c.file)}">Download</a>
+            <button class="ghost" data-copy>Copy caption</button>
+          </div>
+        </div>
+      </div>`).join("")}</div>`).join("")
+    : `<div class="empty">No clips yet. Paste a link above to make some.</div>`;
+}
+
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-copy]"); if (!b) return;
+  navigator.clipboard.writeText(b.closest(".body").querySelector(".cap").textContent)
+    .then(() => { b.textContent = "Copied!"; setTimeout(() => b.textContent = "Copy caption", 1500); });
+});
+
+let timer;
+async function refresh() {
+  clearTimeout(timer);
+  const busy = await loadRuns();
+  await loadVideos();
+  timer = setTimeout(refresh, busy ? 15000 : 120000);
+}
+refresh();
+</script>
+</body>
+</html>
